@@ -195,7 +195,7 @@ def _build_graph(data, graph: nx.DiGraph, parent_id, label: str, counter: list):
     if isinstance(data, dict):
         graph.add_node(node_id, label=label,
                        title=f"{label} (object · {len(data)} keys)",
-                       color="#4A90D9", shape="dot", size=22)
+                       color="#4A90D9", shape="ellipse", size=30)
         if parent_id is not None:
             graph.add_edge(parent_id, node_id)
         for k, v in data.items():
@@ -204,7 +204,7 @@ def _build_graph(data, graph: nx.DiGraph, parent_id, label: str, counter: list):
     elif isinstance(data, list):
         graph.add_node(node_id, label=label,
                        title=f"{label} (array · {len(data)} items)",
-                       color="#E67E22", shape="dot", size=18)
+                       color="#E67E22", shape="ellipse", size=26)
         if parent_id is not None:
             graph.add_edge(parent_id, node_id)
         for i, item in enumerate(data):
@@ -212,8 +212,8 @@ def _build_graph(data, graph: nx.DiGraph, parent_id, label: str, counter: list):
 
     else:
         display = str(data)
-        if len(display) > 28:
-            display = display[:25] + "…"
+        if len(display) > 24:
+            display = display[:21] + "…"
         node_label = f"{label}: {display}"
         title = f"{label} = {data!r}  ({type(data).__name__})"
         if isinstance(data, bool):
@@ -223,10 +223,10 @@ def _build_graph(data, graph: nx.DiGraph, parent_id, label: str, counter: list):
         elif data is None:
             color = "#95A5A6"
         else:
-            color = "#ECF0F1"
+            color = "#E2E8F0"
         graph.add_node(node_id, label=node_label, title=title,
-                       color=color, shape="box", size=14,
-                       font={"color": "#1a1a2e"})
+                       color=color, shape="box", size=18,
+                       font={"color": "#1a1a2e", "size": 12})
         if parent_id is not None:
             graph.add_edge(parent_id, node_id)
 
@@ -308,31 +308,46 @@ async def api_visualize(req: VisualizeRequest):
     counter = [0]
     _build_graph(data, G, None, "root", counter)
 
-    net = Network(height="580px", width="100%", directed=True,
-                  bgcolor="#1a1a2e", font_color="white")
+    net = Network(height="740px", width="100%", directed=True,
+                  bgcolor="#0f172a", font_color="#e2e8f0")
     net.from_nx(G)
     net.set_options(json.dumps({
         "physics": {
-            "enabled": True,
-            "solver": "hierarchicalRepulsion",
-            "hierarchicalRepulsion": {"nodeDistance": 130, "springLength": 100}
+            "enabled": False
         },
         "layout": {
             "hierarchical": {
                 "enabled": True,
                 "direction": "UD",
                 "sortMethod": "directed",
-                "levelSeparation": 110,
-                "nodeSpacing": 160
+                "levelSeparation": 130,
+                "nodeSpacing": 140,
+                "treeSpacing": 180,
+                "blockShifting": True,
+                "edgeMinimization": True,
+                "parentCentralization": True
             }
         },
         "edges": {
             "arrows": {"to": {"enabled": True, "scaleFactor": 0.5}},
-            "color": {"color": "#7f8c8d"},
-            "smooth": {"type": "cubicBezier"}
+            "color": {"color": "#475569", "highlight": "#818cf8", "hover": "#818cf8"},
+            "smooth": {"type": "cubicBezier", "forceDirection": "vertical", "roundness": 0.3},
+            "width": 1.5
         },
-        "nodes": {"font": {"size": 11}},
-        "interaction": {"hover": True, "tooltipDelay": 100}
+        "nodes": {
+            "font": {"size": 12, "color": "#e2e8f0"},
+            "borderWidth": 1,
+            "borderWidthSelected": 2,
+            "shadow": {"enabled": True, "color": "rgba(0,0,0,0.5)", "size": 8, "x": 2, "y": 3}
+        },
+        "interaction": {
+            "hover": True,
+            "tooltipDelay": 80,
+            "navigationButtons": True,
+            "keyboard": True,
+            "zoomView": True,
+            "dragView": True
+        }
     }))
 
     with tempfile.NamedTemporaryFile(suffix=".html", delete=False, mode="w") as tmp:
@@ -343,6 +358,37 @@ async def api_visualize(req: VisualizeRequest):
             html_content = f.read()
     finally:
         os.unlink(tmp_path)
+
+    # 1. Fix html/body so the network div fills the iframe properly.
+    html_content = html_content.replace(
+        "</head>",
+        "<style>"
+        "html,body{height:100%;margin:0;padding:0;overflow:hidden;background:#0f172a;}"
+        "#mynetwork{border:none!important;}"
+        "</style></head>",
+        1,
+    )
+
+    # 2. After the network is drawn, enforce a minimum zoom scale so the
+    #    graph is never squashed smaller than 0.65× by vis.js auto-fit.
+    zoom_fix = (
+        "<script>"
+        "(function(){"
+        "  var _check = setInterval(function(){"
+        "    if(typeof network!=='undefined'){"
+        "      clearInterval(_check);"
+        "      network.once('afterDrawing',function(){"
+        "        var s=network.getScale();"
+        "        if(s<0.65){"
+        "          network.moveTo({scale:0.75,animation:{duration:300,easingFunction:'easeInOutQuad'}});"
+        "        }"
+        "      });"
+        "    }"
+        "  },50);"
+        "})();"
+        "</script>"
+    )
+    html_content = html_content.replace("</body>", zoom_fix + "</body>", 1)
 
     truncated = counter[0] > MAX_GRAPH_NODES
     node_count = G.number_of_nodes()
